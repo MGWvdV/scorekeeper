@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, Fragment } from "react";
+import { useState, useEffect, useRef, useMemo, createContext, useContext, Fragment } from "react";
 import { load, save } from "./storage.js";
 
 const PHASES = { IDLE: "idle", TOEPING: "toeping", PICK_WINNER: "pick_winner" };
@@ -31,7 +31,7 @@ const DEFAULT_SETTINGS = {
   bbMaxCards: 8, bbBaseBonus: 10, bbUnderPenalty: -3, bbOverPenalty: -2, bbBonusPerTrick: 3, bbNoTrumpRound: true,
   yzMultiple: false,
   dartsMode: "x01", dartsStart: "501", dartsDoubleOut: true, dartsBull: false, dartsInput: "dart",
-  drinkDraw: "both", counterView: "auto",
+  drinkMode: false, drinkFreq: "1", counterView: "auto",
 };
 
 const GAME_INFO = {
@@ -40,7 +40,6 @@ const GAME_INFO = {
   yahtzee: { id: "yahtzee", name: "Yahtzee", emoji: "🎲", color: C.orange },
   qwixx: { id: "qwixx", name: "Qwixx", emoji: "🟥", color: C.green },
   darts: { id: "darts", name: "Darts", emoji: "🎯", color: C.red },
-  drink: { id: "drink", name: "Drink mode", emoji: "🍻", color: C.accent },
   counter: { id: "counter", name: "Counter", emoji: "🔢", color: C.blue },
 };
 
@@ -83,6 +82,87 @@ function NumStepper({ value, onChange, min, max, color = C.accent, label, suffix
   );
 }
 
+// ═══════════════════════════════════════════
+// DRINK MODE — a layer on top of every game. Games call drink.turn(players) at the end of a turn
+// and show <DrinkBar />; the draw is a random player, or a challenge that fits the game being played.
+// ═══════════════════════════════════════════
+const DrinkCtx = createContext(null);
+const DR_ADTJE = 0.01;  // chance per draw of having to empty the glass
+const DR_WATER = 0.04;
+const DR_MAX_OPEN = 2;  // challenges waiting for someone to trigger them
+const DR_FRESH = { draw: null, open: [] };
+const drPick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const drSips = () => drPick([1, 1, 1, 2, 2, 3]);
+const drN = (n) => `${n} sip${n > 1 ? "s" : ""}`;
+// Each entry is [who, "drinks" or "hands out"]
+const DR_CHALLENGES = {
+  toepen: () => [
+    [`First to play a ${drPick(["7", "8", "9", "10", "jack", "queen", "king"])}`, "drinks"],
+    [`First to play the ${drPick(["7", "10", "jack", "queen", "king", "ace"])} of ${drPick(["hearts", "spades", "diamonds", "clubs"])}`, "hands out"],
+    ["Next to toep", "drinks"], ["Next to quit a round", "drinks"], ["Next round winner", "hands out"],
+  ],
+  boerenbridge: () => [
+    [`First to play a ${drPick(["2", "3", "4", "5", "6", "7", "8", "9", "10", "jack", "queen", "king"])}`, "drinks"],
+    [`First to play ${drPick(["hearts", "spades", "diamonds", "clubs"])}`, "drinks"],
+    ["Next to miss their bid", "drinks"], ["Next to win a trick", "hands out"],
+  ],
+  yahtzee: () => [
+    [`First to roll three ${drPick(["ones", "twos", "threes", "fours", "fives", "sixes"])} at once`, "hands out"],
+    ["Next to strike a box", "drinks"], ["Next Full House", "hands out"], ["First to roll no sixes in a turn", "drinks"],
+  ],
+  qwixx: () => [
+    [`First to cross off a ${drPick([4, 5, 6, 7, 8, 9, 10])}`, "drinks"],
+    ["First to roll a double with the white dice", "hands out"], ["Next penalty", "drinks"], ["Next to lock a row", "hands out"],
+  ],
+  darts: () => [
+    [`First to hit ${drPick(Array.from({ length: 20 }, (_, i) => i + 1))}`, "drinks"],
+    ["Next triple", "hands out"], ["Next double", "hands out"], ["Next to miss the board", "drinks"],
+  ],
+  counter: () => [["Next to lose points", "drinks"], ["Next to score 10 or more", "hands out"], ["Next to take the lead", "drinks"]],
+};
+function drawDrink(gameId, names, open) {
+  const name = drPick(names);
+  const n = drSips();
+  const r = Math.random();
+  if (r < DR_ADTJE) return { icon: "🚨", text: `ADTJE! ${name} empties the glass (or passes)`, big: true };
+  if (r < DR_ADTJE + DR_WATER) return { icon: "💧", text: "Water break for everyone" };
+  if (r < 0.45 && open.length < DR_MAX_OPEN && DR_CHALLENGES[gameId]) {
+    const [who, verb] = drPick(DR_CHALLENGES[gameId]());
+    if (!open.some((c) => c.who === who)) return { challenge: true, who, text: `${who} ${verb} ${drN(n)}` };
+  }
+  if (names.length > 1 && r > 0.95) return { icon: "🥂", text: "Everyone drinks 1 sip" };
+  if (names.length > 1 && r > 0.85) return { icon: "👉", text: `${name} hands out ${drN(n)}` };
+  return { icon: "🍺", text: `${name} drinks ${drN(n)}` };
+}
+
+function DrinkSettings() {
+  const drink = useContext(DrinkCtx);
+  return (<>
+    <ToggleRow label="🍻 Drink mode" value={drink.on} onChange={(v) => drink.updateSetting("drinkMode", v)} />
+    {drink.on && <ChoiceRow label="How often" value={drink.freq} options={[["1", "Every turn"], ["0.5", "1 in 2"], ["0.25", "1 in 4"]]} onChange={(v) => drink.updateSetting("drinkFreq", v)} />}
+  </>);
+}
+
+function DrinkBar({ players }) {
+  const drink = useContext(DrinkCtx);
+  if (!drink.on) return null;
+  const { draw, open } = drink.state;
+  return (
+    <div data-drink style={{ position: "sticky", top: "max(4px, env(safe-area-inset-top, 0px))", zIndex: 15, flexShrink: 0, background: draw?.big ? "#4a1d1d" : "#2b2519", border: `1px solid ${draw?.big ? C.red : C.accent + "66"}`, borderRadius: 12, padding: "8px 8px 8px 12px", marginBottom: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span key={drink.state.seq} style={{ flex: 1, minWidth: 0, fontSize: draw ? 16 : 13, fontWeight: draw ? 800 : 600, color: draw ? C.text : C.textDim, lineHeight: 1.25, overflowWrap: "anywhere" }}>{draw ? `${draw.icon} ${draw.text}` : open.length ? "🍻 Open challenges" : "🍻 Nobody drinks right now"}</span>
+        <button onClick={() => drink.draw(players)} style={{ ...pill, background: C.accent + "33", color: C.accent, padding: "8px 12px" }}>Draw</button>
+      </div>
+      {open.map((c) => (
+        <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+          <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: C.accent, lineHeight: 1.25 }}>⚡ {c.text}</span>
+          <button aria-label="Challenge done" onClick={() => drink.close(c.id)} style={{ ...pill, background: C.green + "22", color: C.green, padding: "6px 14px" }}>✓</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ─── MAIN APP ───
 export default function App() {
   const [screen, setScreen] = useState("home");
@@ -100,11 +180,31 @@ export default function App() {
   useEffect(() => { save("gameLog", gameLog); }, [gameLog]);
 
   const updateSetting = (key, val) => setGameSettings((s) => ({ ...s, [key]: val }));
+  const [drinkState, setDrinkState] = useState(() => load("drinkState", null) || DR_FRESH);
+  const lastDraw = useRef(0);
+  useEffect(() => { save("drinkState", drinkState); }, [drinkState]);
+  const doDraw = (players) => {
+    if (!players.length) return;
+    lastDraw.current = Date.now();
+    const d = drawDrink(selectedGame?.id, players.map((p) => p.name), drinkState.open);
+    const seq = (drinkState.seq || 0) + 1;
+    setDrinkState(d.challenge ? { seq, draw: null, open: [...drinkState.open, { id: uid(), who: d.who, text: d.text }] } : { ...drinkState, seq, draw: d });
+  };
+  const drink = {
+    on: gameSettings.drinkMode, freq: gameSettings.drinkFreq, state: drinkState, updateSetting, draw: doDraw,
+    // minGap: for games without a clear end of turn, ignore calls that follow the last draw too quickly
+    turn: (players, minGap = 0) => {
+      if (!gameSettings.drinkMode || Date.now() - lastDraw.current < minGap) return;
+      if (Math.random() < parseFloat(gameSettings.drinkFreq)) doDraw(players);
+      else setDrinkState({ ...drinkState, draw: null });
+    },
+    close: (id) => setDrinkState({ ...drinkState, open: drinkState.open.filter((c) => c.id !== id) }),
+  };
   // Store a finished game's result for the stats screen, then go home
   const finishGame = (gameId, results) => { setGameLog((l) => [...l, { id: uid(), t: Date.now(), game: gameId, results }]); backToHome(); };
   const addToRecent = (name) => { const t = name.trim(); if (!t) return; setRecentNames((prev) => [t, ...prev.filter((n) => n.toLowerCase() !== t.toLowerCase())].slice(0, 20)); };
   const startGame = (game) => { setSelectedGame(game); setScreen("setup"); };
-  const beginGame = () => { players.forEach((p) => addToRecent(p.name)); setScreen("game"); };
+  const beginGame = () => { setDrinkState(DR_FRESH); players.forEach((p) => addToRecent(p.name)); setScreen("game"); };
   const backToHome = () => { clearSavedGame(); setScreen("home"); setPlayers([]); setResumeData(null); };
 
   const resumeGame = () => {
@@ -114,6 +214,7 @@ export default function App() {
   const dismissResume = () => { clearSavedGame(); setResumeData(null); };
 
   return (
+    <DrinkCtx.Provider value={drink}>
     <div style={{ fontFamily: "'DM Sans','Avenir Next',system-ui,sans-serif", background: C.bg, color: C.text, minHeight: "100vh", maxWidth: screen === "game" && selectedGame?.id === "qwixx" ? "none" : 480, margin: "0 auto" }}>
       {screen === "home" && <HomeScreen onSelect={startGame} onStats={() => setScreen("stats")} resumeData={resumeData} onResume={resumeGame} onDismissResume={dismissResume} />}
       {screen === "stats" && <StatsScreen gameLog={gameLog} onBack={() => setScreen("home")} onClear={() => setGameLog([])} />}
@@ -122,10 +223,10 @@ export default function App() {
       {screen === "game" && selectedGame.id === "counter" && <CounterGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} savedState={resumeData?.gameId === "counter" ? resumeData : null} />}
       {screen === "game" && selectedGame.id === "boerenbridge" && <BBGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "boerenbridge" ? resumeData : null} />}
       {screen === "game" && selectedGame.id === "darts" && <DartsGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "darts" ? resumeData : null} />}
-      {screen === "game" && selectedGame.id === "drink" && <DrinkGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} savedState={resumeData?.gameId === "drink" ? resumeData : null} />}
       {screen === "game" && selectedGame.id === "qwixx" && <QwixxGameScreen game={selectedGame} initialPlayers={players} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "qwixx" ? resumeData : null} />}
       {screen === "game" && selectedGame.id === "yahtzee" && <YahtzeeGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "yahtzee" ? resumeData : null} />}
     </div>
+    </DrinkCtx.Provider>
   );
 }
 
@@ -133,7 +234,7 @@ export default function App() {
 // HOME SCREEN
 // ═══════════════════════════════════════════
 function HomeScreen({ onSelect, onStats, resumeData, onResume, onDismissResume }) {
-  const games = [GAME_INFO.toepen, GAME_INFO.boerenbridge, GAME_INFO.yahtzee, GAME_INFO.qwixx, GAME_INFO.darts, GAME_INFO.counter, GAME_INFO.drink];
+  const games = [GAME_INFO.toepen, GAME_INFO.boerenbridge, GAME_INFO.yahtzee, GAME_INFO.qwixx, GAME_INFO.darts, GAME_INFO.counter];
   const resumeGameInfo = resumeData ? games.find((g) => g.id === resumeData.gameId) : null;
 
   return (
@@ -162,6 +263,7 @@ function HomeScreen({ onSelect, onStats, resumeData, onResume, onDismissResume }
           <span style={{ fontSize: 28, width: 44, textAlign: "center", flexShrink: 0 }}>📊</span>
           <span style={{ fontSize: 17, fontWeight: 700, color: C.textDim }}>Stats</span>
         </div>
+        <DrinkSettings />
       </div>
     </div>
   );
@@ -184,7 +286,7 @@ function SetupScreen({ game, players, setPlayers, settings, updateSetting, recen
       <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>{game.emoji} {game.name}</h2>
       <p style={{ color: C.textDim, fontSize: 13, marginBottom: 24 }}>Add players and set the rules</p>
 
-      <div style={{ marginBottom: 24 }}><SettingsPanel gameId={game.id} settings={settings} updateSetting={updateSetting} /></div>
+      <div style={{ marginBottom: 24, display: "flex", flexDirection: "column", gap: 8 }}><SettingsPanel gameId={game.id} settings={settings} updateSetting={updateSetting} /><DrinkSettings /></div>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
         <input value={nameInput} onChange={(e) => setNameInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addPlayer(nameInput)} placeholder="Player name..."
@@ -240,6 +342,7 @@ function GameMenu({ onAddPlayer, onSettings, onReset, onExit }) {
       {onAddPlayer && <button onClick={onAddPlayer} style={{ ...ctrlBtn, background: C.surface, color: C.text, textAlign: "left" }}>+ Add Player</button>}
       {onSettings && <button onClick={onSettings} style={{ ...ctrlBtn, background: C.surface, color: C.text, textAlign: "left" }}>⚙ Settings</button>}
       {onReset && <button onClick={() => confirmReset ? onReset() : setConfirmReset(true)} style={{ ...ctrlBtn, background: confirmReset ? C.accent + "33" : C.surface, color: confirmReset ? C.accent : C.text, textAlign: "left" }}>{confirmReset ? "Tap again to reset scores" : "↺ Reset game"}</button>}
+      <DrinkSettings />
       <button onClick={() => confirmEnd ? onExit() : setConfirmEnd(true)} style={{ ...ctrlBtn, background: C.red + "22", color: C.red, textAlign: "left" }}>{confirmEnd ? "Tap again — result is not saved" : "End Game"}</button>
     </div>
   );
@@ -294,7 +397,6 @@ function SettingsPanel({ gameId, settings, updateSetting, inGame }) {
         {settings.dartsMode === "world" && <div style={{ fontSize: 12, color: C.textDim, padding: "0 4px" }}>Hit 20, 19, 18 … down to 1. A double counts as 2 steps, a triple as 3.</div>}
         {settings.dartsMode === "world" && <ToggleRow label="Finish on the bull" value={settings.dartsBull} onChange={(v) => updateSetting("dartsBull", v)} />}
       </>)}
-      {gameId === "drink" && <ChoiceRow label="Each turn draws" value={settings.drinkDraw} options={[["both", "Mix"], ["cards", "Cards"], ["players", "Players"]]} onChange={(v) => updateSetting("drinkDraw", v)} />}
       {gameId === "yahtzee" && <ChoiceRow label="Extra Yahtzees (only if your Yahtzee box has 50)" value={yzBonusMode(settings)} options={[["off", "Not allowed"], ["50", "+50 each"], ["100", "+100 each"]]} onChange={(v) => updateSetting("yzBonus", v)} />}
     </div>
   );
@@ -418,6 +520,7 @@ function StatsScreen({ gameLog, onBack, onClear }) {
 // TOEPEN — finish round always available
 // ═══════════════════════════════════════════
 function ToepGameScreen({ game, initialPlayers, settings, updateSetting, recentNames, addToRecent, onExit, onFinish, savedState }) {
+  const drink = useContext(DrinkCtx);
   const eliminationLimit = settings.eliminationLimit;
   const povertyLevel = settings.povertyLevel || 0;
   const jackMode = settings.jackMode || "off";
@@ -464,6 +567,7 @@ function ToepGameScreen({ game, initialPlayers, settings, updateSetting, recentN
     });
     setPlayers(next);
     setWonWithJack(false);
+    if (next.filter((p) => p.score < eliminationLimit).length > 1) drink.turn(next);
     // Poverty (armoede): the first player sitting exactly on the poverty score toeps automatically
     const aliveNext = next.filter((p) => p.score < eliminationLimit);
     const pov = povertyLevel > 0 && aliveNext.length > 1 ? aliveNext.find((p) => p.score === povertyLevel) : null;
@@ -518,6 +622,7 @@ function ToepGameScreen({ game, initialPlayers, settings, updateSetting, recentN
           {phase === PHASES.PICK_WINNER && "Pick the round winner"}
         </div>
       )}
+      <DrinkBar players={players} />
       {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onSettings={() => { setShowSettings(!showSettings); setShowMenu(false); }} onReset={handleReset} onExit={onExit} />}
       {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
       {showSettings && <InGameSettings gameId="toepen" settings={settings} updateSetting={updateSetting} onClose={() => setShowSettings(false)} />}
@@ -574,6 +679,7 @@ function ToepGameScreen({ game, initialPlayers, settings, updateSetting, recentN
 // COUNTER — numeric keyboard on inputs, with change log
 // ═══════════════════════════════════════════
 function CounterGameScreen({ game, initialPlayers, settings, updateSetting, recentNames, addToRecent, onExit, savedState }) {
+  const drink = useContext(DrinkCtx);
   const init = savedState || { players: initialPlayers.map((p) => ({ ...p, score: 0 })), history: [], log: [] };
   const [players, setPlayers] = useState(init.players);
   const [addInputs, setAddInputs] = useState({});
@@ -611,6 +717,9 @@ function CounterGameScreen({ game, initialPlayers, settings, updateSetting, rece
     const total = p.score + delta;
     setPlayers(players.map((pl) => pl.id === pid ? { ...pl, score: total } : pl));
     setLog([...log, { id: uid(), pid, name: p.name, delta, total, t: Date.now() }]);
+    // several taps for the same player in a row count as one turn
+    const prev = log[log.length - 1];
+    if (!prev || prev.pid !== pid || Date.now() - prev.t > 10000) drink.turn(players);
   };
   const applyAdd = (id) => { const v = parseInt(getV(id)); if (isNaN(v)) return; change(id, v); setAddInputs({ ...addInputs, [id]: "" }); };
   // Group consecutive changes to the same player within 10s into one "turn" (sum shown, parts in brackets)
@@ -632,6 +741,7 @@ function CounterGameScreen({ game, initialPlayers, settings, updateSetting, rece
           <button onClick={() => setShowMenu(!showMenu)} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: 18, padding: "8px 14px" }}>⋮</button>
         </div>
       </div>
+      <DrinkBar players={players} />
       {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onReset={handleReset} onExit={onExit} />}
       {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
       {compact && (
@@ -728,6 +838,7 @@ function CounterGameScreen({ game, initialPlayers, settings, updateSetting, rece
 // BOERENBRIDGE — muted colors, tricks total validation
 // ═══════════════════════════════════════════
 function BBGameScreen({ game, initialPlayers, settings, updateSetting, recentNames, addToRecent, onExit, onFinish, savedState }) {
+  const drink = useContext(DrinkCtx);
   const maxC = settings.bbMaxCards;
   const buildRounds = () => {
     const f = [];
@@ -769,7 +880,7 @@ function BBGameScreen({ game, initialPlayers, settings, updateSetting, recentNam
   const totalTricks = players.reduce((sum, p) => sum + (typeof tricks[p.id] === "number" ? tricks[p.id] : 0), 0);
   const showTricksWarning = round && allTricksIn && totalTricks !== round.cards;
 
-  const confirmBids = () => { if (!allBidsIn) return; setPhase(BB_PHASES.PLAYING); };
+  const confirmBids = () => { if (!allBidsIn) return; setPhase(BB_PHASES.PLAYING); drink.turn(players); };
   const calcScore = (bid, actual) => {
     const b = parseInt(bid); const a = parseInt(actual);
     if (isNaN(b) || isNaN(a)) return 0;
@@ -868,6 +979,7 @@ function BBGameScreen({ game, initialPlayers, settings, updateSetting, recentNam
           ⚠ Total tricks ({totalTricks}) must equal {round.cards} cards. Currently off by {Math.abs(totalTricks - round.cards)}.
         </div>
       )}
+      <DrinkBar players={players} />
       {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onSettings={() => { setShowSettings(!showSettings); setShowMenu(false); }} onReset={handleReset} onExit={onExit} />}
       {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
       {showSettings && <InGameSettings gameId="boerenbridge" settings={settings} updateSetting={updateSetting} onClose={() => setShowSettings(false)} />}
@@ -926,6 +1038,7 @@ function BBGameScreen({ game, initialPlayers, settings, updateSetting, recentNam
 // YAHTZEE — numeric keyboard on inputs
 // ═══════════════════════════════════════════
 function YahtzeeGameScreen({ game, initialPlayers, settings, updateSetting, recentNames, addToRecent, onExit, onFinish, savedState }) {
+  const drink = useContext(DrinkCtx);
   const initScores = () => { const s = {}; YZ_ALL.forEach((c) => s[c.key] = null); s.yahtzeeBonus = 0; return s; };
   const init = savedState || { players: initialPlayers.map((p) => ({ ...p, scores: initScores() })), finished: false };
   const [players, setPlayers] = useState(init.players);
@@ -954,6 +1067,7 @@ function YahtzeeGameScreen({ game, initialPlayers, settings, updateSetting, rece
       pushHistory();
       setPlayers(players.map((p) => p.id !== pid ? p : { ...p, scores: { ...p.scores, [key]: val } }));
       setLast(val === null ? null : { pid, key });
+      if (cur === null) drink.turn(players);
     }
     setEditingCell(null); setEditValue("");
   };
@@ -1061,6 +1175,7 @@ function YahtzeeGameScreen({ game, initialPlayers, settings, updateSetting, rece
           <button onClick={() => setShowMenu(!showMenu)} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: 18, padding: "8px 14px" }}>⋮</button>
         </div>
       </div>
+      <DrinkBar players={players} />
       {showMenu && <GameMenu onSettings={() => { setShowSettings(!showSettings); setShowMenu(false); }} onReset={handleReset} onExit={onExit} />}
       {showSettings && <InGameSettings gameId="yahtzee" settings={settings} updateSetting={updateSetting} onClose={() => setShowSettings(false)} />}
       <div style={{ overflowX: "auto" }}>
@@ -1141,6 +1256,7 @@ const qxTotal = (p) => QX_ROWS.reduce((s, row) => s + qxRowPoints(p, row.key), 0
 const qxRightmost = (arr) => arr.lastIndexOf(true);
 
 function QwixxGameScreen({ game, initialPlayers, recentNames, addToRecent, onExit, onFinish, savedState }) {
+  const drink = useContext(DrinkCtx);
   // Saved games from the old count-based version can't be converted; start fresh then
   const valid = savedState && savedState.players?.[0]?.marks;
   const init = valid ? savedState : { players: initialPlayers.map((p) => ({ ...p, ...qxFresh() })), closed: {}, active: initialPlayers[0]?.id, finished: false, history: [], last: null };
@@ -1190,6 +1306,7 @@ function QwixxGameScreen({ game, initialPlayers, recentNames, addToRecent, onExi
     pushHistory();
     setPlayers(players.map((pl) => pl.id === p.id ? { ...pl, marks: { ...pl.marks, [key]: arr.map((v, j) => j === i ? true : v) } } : pl));
     setLast({ pid: p.id, key, i });
+    drink.turn(players, 20000);
   };
   const toggleClosed = (key) => { if (lockedBy(key)) return; pushHistory(); setClosed({ ...closed, [key]: !closed[key] }); };
   const setPenalty = (i) => { pushHistory(); setPlayers(players.map((pl) => pl.id === p.id ? { ...pl, pen: pl.pen === i + 1 ? i : i + 1 } : pl)); setLast(null); };
@@ -1248,6 +1365,7 @@ function QwixxGameScreen({ game, initialPlayers, recentNames, addToRecent, onExi
           <button onClick={() => setShowMenu(!showMenu)} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: 18, padding: "6px 12px" }}>⋮</button>
         </div>
       </div>
+      <DrinkBar players={players} />
       {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onReset={handleReset} onExit={onExit} />}
       {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
       {gameOverReason && <div style={{ padding: "6px 10px", borderRadius: 8, marginBottom: 6, fontSize: 13, fontWeight: 700, background: C.accent + "22", color: C.accent, border: `1px solid ${C.accent}44`, flexShrink: 0 }}>{gameOverReason} — game over, tap Finish</div>}
@@ -1376,6 +1494,7 @@ function dtCheckout(left, darts, doubleOut) {
 }
 
 function DartsGameScreen({ game, initialPlayers, settings, updateSetting, recentNames, addToRecent, onExit, onFinish, savedState }) {
+  const drink = useContext(DrinkCtx);
   const [cfg] = useState(() => savedState?.cfg || dtConfig(settings)); // rules are fixed once the game starts
   const init = savedState || { players: initialPlayers.map((p) => ({ id: p.id, name: p.name, ...dtFresh(cfg) })), active: 0, turn: [], history: [], note: null };
   const [st, setSt] = useState({ players: init.players, active: init.active, turn: init.turn, note: init.note });
@@ -1395,7 +1514,7 @@ function DartsGameScreen({ game, initialPlayers, settings, updateSetting, recent
   const handleUndo = () => { if (!history.length) return; setSt(history[history.length - 1]); setHistory(history.slice(0, -1)); setMult(1); setTotal(""); };
   const withPlayer = (patch) => players.map((pl, i) => i === active ? { ...pl, ...patch } : pl);
   const nextIdx = (active + 1) % players.length;
-  const endTurn = (patch, newNote = null) => commit({ players: withPlayer(patch), active: nextIdx, turn: [], note: newNote });
+  const endTurn = (patch, newNote = null) => { commit({ players: withPlayer(patch), active: nextIdx, turn: [], note: newNote }); drink.turn(players); };
   const isBust = (left, lastDart) => left < 0 || (cfg.doubleOut && (left === 1 || (left === 0 && lastDart && lastDart.m !== 2)));
 
   const throwDart = (d) => {
@@ -1470,6 +1589,7 @@ function DartsGameScreen({ game, initialPlayers, settings, updateSetting, recent
           <button onClick={() => setShowMenu(!showMenu)} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: 18, padding: "8px 14px" }}>⋮</button>
         </div>
       </div>
+      <DrinkBar players={players} />
       {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onReset={handleReset} onExit={onExit} />}
       {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
 
@@ -1538,87 +1658,6 @@ function DartsGameScreen({ game, initialPlayers, settings, updateSetting, recent
           </div>
         </>)}
       </>)}
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════
-// DRINK MODE — every turn: a random card with a task, or a random player who drinks
-// ═══════════════════════════════════════════
-const DR_RULES = {
-  A: ["Cheers!", "Everyone takes a sip"],
-  2: ["Hand out 2", "{p} hands out 2 sips"],
-  3: ["For you", "{p} takes a sip"],
-  4: ["Left", "The player to the left of {p} takes a sip"],
-  5: ["Right", "The player to the right of {p} takes a sip"],
-  6: ["Category", "{p} picks a category. First one stuck takes a sip"],
-  7: ["Rhyme", "{p} says a word, everyone rhymes in turn. First one stuck takes a sip"],
-  8: ["Buddy", "{p} picks a buddy who drinks along until {p}'s next turn"],
-  9: ["Never have I ever", "{p} names something. Whoever has done it takes a sip"],
-  10: ["Water break", "Everyone drinks some water"],
-  J: ["New rule", "{p} makes up a rule. Break it and you take a sip"],
-  Q: ["Questions", "{p} asks someone a question, who answers with a question, and so on. First mistake takes a sip"],
-  K: ["Duel", "{p} picks an opponent for rock paper scissors. The loser takes a sip"],
-};
-const DR_SUITS = ["♠", "♥", "♦", "♣"];
-const drDeck = () => {
-  const d = DR_SUITS.flatMap((s) => Object.keys(DR_RULES).map((r) => ({ r, s })));
-  for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
-  return d;
-};
-
-function DrinkGameScreen({ game, initialPlayers, settings, updateSetting, recentNames, addToRecent, onExit, savedState }) {
-  const init = savedState || { players: initialPlayers.map((p) => ({ id: p.id, name: p.name })), turn: -1, draw: null, deck: drDeck() };
-  const [players, setPlayers] = useState(init.players);
-  const [st, setSt] = useState({ turn: init.turn, draw: init.draw, deck: init.deck });
-  const [showMenu, setShowMenu] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [showAddPlayer, setShowAddPlayer] = useState(false);
-  useAutoSave("activeGame", { gameId: "drink", players, ...st });
-
-  const next = () => {
-    const turn = st.turn + 1;
-    const who = players[turn % players.length].name;
-    const useCard = settings.drinkDraw === "cards" || (settings.drinkDraw !== "players" && Math.random() < 0.5);
-    if (!useCard) {
-      const victim = players[Math.floor(Math.random() * players.length)].name;
-      return setSt({ ...st, turn, draw: { type: "player", who, victim, sips: 1 + Math.floor(Math.random() * 3) } });
-    }
-    const deck = st.deck.length ? st.deck : drDeck();
-    setSt({ turn, deck: deck.slice(1), draw: { type: "card", who, card: deck[0] } });
-  };
-  const addMid = (name) => { const t = name.trim(); if (!t || players.find((p) => p.name === t)) return; addToRecent(t); setPlayers([...players, { id: uid(), name: t }]); };
-  const { draw } = st;
-  const upNext = players[(st.turn + 1) % players.length].name;
-  const red = draw?.card && (draw.card.s === "♥" || draw.card.s === "♦");
-
-  return (
-    <div style={{ paddingTop: `calc(${safeTop} + 8px)`, paddingLeft: 16, paddingRight: 16, paddingBottom: 24, minHeight: "100vh" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-        <h2 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>{game.emoji} {game.name}</h2>
-        <button onClick={() => setShowMenu(!showMenu)} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: 18, padding: "8px 14px" }}>⋮</button>
-      </div>
-      {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onSettings={() => { setShowSettings(true); setShowMenu(false); }} onExit={onExit} />}
-      {showSettings && <InGameSettings gameId="drink" settings={settings} updateSetting={updateSetting} onClose={() => setShowSettings(false)} />}
-      {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
-
-      <div style={{ minHeight: 360, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", background: C.card, borderRadius: 18, border: `1px solid ${game.color}44`, padding: 20, marginBottom: 16 }}>
-        {!draw && <><div style={{ fontSize: 64 }}>🍻</div><div style={{ fontSize: 16, color: C.textDim, marginTop: 12 }}>Tap the button for the first turn</div></>}
-        {draw && <div style={{ fontSize: 13, color: C.textDim, marginBottom: 14 }}>Turn {st.turn + 1} · {draw.who}</div>}
-        {draw?.type === "card" && (<>
-          <div style={{ width: 120, height: 168, borderRadius: 12, background: "#f6f6f2", color: red ? "#c93a3a" : "#1a1d27", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontWeight: 900, marginBottom: 16 }}>
-            <span style={{ fontSize: 52, lineHeight: 1 }}>{draw.card.r}</span><span style={{ fontSize: 48, lineHeight: 1.1 }}>{draw.card.s + "\uFE0E"}</span>
-          </div>
-          <div style={{ fontSize: 20, fontWeight: 800, color: game.color }}>{DR_RULES[draw.card.r][0]}</div>
-          <div style={{ fontSize: 16, marginTop: 6, lineHeight: 1.4 }}>{DR_RULES[draw.card.r][1].split("{p}").join(draw.who)}</div>
-        </>)}
-        {draw?.type === "player" && (<>
-          <div style={{ fontSize: 56 }}>🍺</div>
-          <div style={{ fontSize: 38, fontWeight: 900, color: game.color, marginTop: 8, overflowWrap: "anywhere" }}>{draw.victim}</div>
-          <div style={{ fontSize: 18, marginTop: 6 }}>drinks {draw.sips} sip{draw.sips > 1 ? "s" : ""}</div>
-        </>)}
-      </div>
-      <button onClick={next} style={{ ...pill, width: "100%", padding: "20px 0", fontSize: 18, fontWeight: 800, borderRadius: 14, background: `linear-gradient(135deg, ${C.accent}, ${C.accentDim})`, color: C.bg, touchAction: "manipulation" }}>{upNext}'s turn →</button>
     </div>
   );
 }

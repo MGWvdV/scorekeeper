@@ -8,7 +8,7 @@ A mobile-first score keeping app for card games (Toepen, Boerenbridge) and a gen
 - **Yahtzee**: Full scorecard with undo and optional extra-Yahtzee bonus
 - **Qwixx**: Tap-to-cross scoresheet, solo or with more players
 - **Darts**: 301/501/701 with checkout hints, and Around the World (20 down to 1)
-- **Drink mode**: Every turn a random card with a task, or a random player who drinks
+- **Drink mode**: A toggle for every game; each turn a random player drinks or a challenge that fits the game starts
 - **Counter**: Simple score tracker with custom point input, log and a compact view for big groups
 - **Stats**: Win/loss rates and recent results
 - Persistent recent players & settings (survives closing the browser)
