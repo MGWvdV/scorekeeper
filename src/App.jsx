@@ -30,6 +30,8 @@ const DEFAULT_SETTINGS = {
   eliminationLimit: 15, povertyLevel: 0, jackMode: "off",
   bbMaxCards: 8, bbBaseBonus: 10, bbUnderPenalty: -3, bbOverPenalty: -2, bbBonusPerTrick: 3, bbNoTrumpRound: true,
   yzMultiple: false,
+  dartsMode: "x01", dartsStart: "501", dartsDoubleOut: true, dartsBull: false, dartsInput: "dart",
+  drinkDraw: "both", counterView: "auto",
 };
 
 const GAME_INFO = {
@@ -37,6 +39,8 @@ const GAME_INFO = {
   boerenbridge: { id: "boerenbridge", name: "Boerenbridge", emoji: "🂡", color: C.purple },
   yahtzee: { id: "yahtzee", name: "Yahtzee", emoji: "🎲", color: C.orange },
   qwixx: { id: "qwixx", name: "Qwixx", emoji: "🟥", color: C.green },
+  darts: { id: "darts", name: "Darts", emoji: "🎯", color: C.red },
+  drink: { id: "drink", name: "Drink mode", emoji: "🍻", color: C.accent },
   counter: { id: "counter", name: "Counter", emoji: "🔢", color: C.blue },
 };
 
@@ -117,6 +121,8 @@ export default function App() {
       {screen === "game" && selectedGame.id === "toepen" && <ToepGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "toepen" ? resumeData : null} />}
       {screen === "game" && selectedGame.id === "counter" && <CounterGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} savedState={resumeData?.gameId === "counter" ? resumeData : null} />}
       {screen === "game" && selectedGame.id === "boerenbridge" && <BBGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "boerenbridge" ? resumeData : null} />}
+      {screen === "game" && selectedGame.id === "darts" && <DartsGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "darts" ? resumeData : null} />}
+      {screen === "game" && selectedGame.id === "drink" && <DrinkGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} savedState={resumeData?.gameId === "drink" ? resumeData : null} />}
       {screen === "game" && selectedGame.id === "qwixx" && <QwixxGameScreen game={selectedGame} initialPlayers={players} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "qwixx" ? resumeData : null} />}
       {screen === "game" && selectedGame.id === "yahtzee" && <YahtzeeGameScreen game={selectedGame} initialPlayers={players} settings={gameSettings} updateSetting={updateSetting} recentNames={recentNames} addToRecent={addToRecent} onExit={backToHome} onFinish={finishGame} savedState={resumeData?.gameId === "yahtzee" ? resumeData : null} />}
     </div>
@@ -127,7 +133,7 @@ export default function App() {
 // HOME SCREEN
 // ═══════════════════════════════════════════
 function HomeScreen({ onSelect, onStats, resumeData, onResume, onDismissResume }) {
-  const games = [GAME_INFO.toepen, GAME_INFO.boerenbridge, GAME_INFO.yahtzee, GAME_INFO.qwixx, GAME_INFO.counter];
+  const games = [GAME_INFO.toepen, GAME_INFO.boerenbridge, GAME_INFO.yahtzee, GAME_INFO.qwixx, GAME_INFO.darts, GAME_INFO.counter, GAME_INFO.drink];
   const resumeGameInfo = resumeData ? games.find((g) => g.id === resumeData.gameId) : null;
 
   return (
@@ -170,7 +176,7 @@ function SetupScreen({ game, players, setPlayers, settings, updateSetting, recen
   const removePlayer = (id) => setPlayers(players.filter((p) => p.id !== id));
   const movePlayer = (i, d) => { const n = [...players]; const s = i + d; if (s < 0 || s >= n.length) return; [n[i], n[s]] = [n[s], n[i]]; setPlayers(n); };
   const suggestions = recentNames.filter((n) => !players.find((p) => p.name === n) && (nameInput === "" || n.toLowerCase().includes(nameInput.toLowerCase())));
-  const minPlayers = game.id === "counter" || game.id === "qwixx" ? 1 : 2;
+  const minPlayers = ["counter", "qwixx", "darts"].includes(game.id) ? 1 : 2;
 
   return (
     <div style={{ paddingTop: `calc(${safeTop} + 20px)`, paddingLeft: 20, paddingRight: 20, paddingBottom: 40 }}>
@@ -281,6 +287,14 @@ function SettingsPanel({ gameId, settings, updateSetting, inGame }) {
         <NumStepper label="Penalty over (per diff)" value={settings.bbOverPenalty} onChange={(v) => updateSetting("bbOverPenalty", v)} min={-10} max={0} color={C.red} />
         {!inGame && <ToggleRow label="No-trump round at max cards" value={settings.bbNoTrumpRound} onChange={(v) => updateSetting("bbNoTrumpRound", v)} />}
       </>)}
+      {gameId === "darts" && !inGame && (<>
+        <ChoiceRow label="Game" value={settings.dartsMode} options={[["x01", "x01"], ["world", "Around the World"]]} onChange={(v) => updateSetting("dartsMode", v)} />
+        {settings.dartsMode === "x01" && <ChoiceRow label="Start score" value={settings.dartsStart} options={[["301", "301"], ["501", "501"], ["701", "701"]]} onChange={(v) => updateSetting("dartsStart", v)} />}
+        {settings.dartsMode === "x01" && <ToggleRow label="Finish on a double" value={settings.dartsDoubleOut} onChange={(v) => updateSetting("dartsDoubleOut", v)} />}
+        {settings.dartsMode === "world" && <div style={{ fontSize: 12, color: C.textDim, padding: "0 4px" }}>Hit 20, 19, 18 … down to 1. A double counts as 2 steps, a triple as 3.</div>}
+        {settings.dartsMode === "world" && <ToggleRow label="Finish on the bull" value={settings.dartsBull} onChange={(v) => updateSetting("dartsBull", v)} />}
+      </>)}
+      {gameId === "drink" && <ChoiceRow label="Each turn draws" value={settings.drinkDraw} options={[["both", "Mix"], ["cards", "Cards"], ["players", "Players"]]} onChange={(v) => updateSetting("drinkDraw", v)} />}
       {gameId === "yahtzee" && <ChoiceRow label="Extra Yahtzees (only if your Yahtzee box has 50)" value={yzBonusMode(settings)} options={[["off", "Not allowed"], ["50", "+50 each"], ["100", "+100 each"]]} onChange={(v) => updateSetting("yzBonus", v)} />}
     </div>
   );
@@ -304,7 +318,7 @@ function InGameSettings({ gameId, settings, updateSetting, onClose }) {
 function StatsScreen({ gameLog, onBack, onClear }) {
   const [filter, setFilter] = useState("all");
   const [confirmClear, setConfirmClear] = useState(false);
-  const filters = [["all", "All"], ["toepen", "Toepen"], ["boerenbridge", "Boerenbridge"], ["yahtzee", "Yahtzee"], ["qwixx", "Qwixx"]];
+  const filters = [["all", "All"], ["toepen", "Toepen"], ["boerenbridge", "Boerenbridge"], ["yahtzee", "Yahtzee"], ["qwixx", "Qwixx"], ["darts", "Darts"]];
   const entries = gameLog.filter((e) => filter === "all" || e.game === filter);
 
   const [open, setOpen] = useState(null);
@@ -323,7 +337,7 @@ function StatsScreen({ gameLog, onBack, onClear }) {
   const fmtDate = (t) => new Date(t).toLocaleDateString("nl-NL", { day: "numeric", month: "short" });
   const fmtDateTime = (t) => new Date(t).toLocaleString("nl-NL", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   // Final standings: winners first, then by score (in toepen a low score is better)
-  const ranked = (e) => [...e.results].sort((a, b) => (b.won - a.won) || (e.game === "toepen" ? a.score - b.score : b.score - a.score));
+  const ranked = (e) => [...e.results].sort((a, b) => (b.won - a.won) || (e.game === "toepen" || e.game === "darts" ? a.score - b.score : b.score - a.score));
   const Standings = ({ e }) => (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       {ranked(e).map((r, i) => (
@@ -568,6 +582,10 @@ function CounterGameScreen({ game, initialPlayers, settings, updateSetting, rece
   const [history, setHistory] = useState(init.history || []);
   const [log, setLog] = useState(init.log || []);
   const [showLog, setShowLog] = useState(true);
+  const [selId, setSelId] = useState(null); // player the compact view's control panel acts on
+  const compact = settings.counterView === "compact" || (settings.counterView !== "large" && players.length > 4);
+  const selIdx = Math.max(0, players.findIndex((p) => p.id === selId));
+  const sel = players[selIdx];
 
   useAutoSave("activeGame", { gameId: "counter", players, history, log });
 
@@ -605,17 +623,51 @@ function CounterGameScreen({ game, initialPlayers, settings, updateSetting, rece
   const fmtTime = (t) => new Date(t).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
 
   return (
-    <div style={{ paddingTop: `calc(${safeTop} + 8px)`, paddingLeft: 12, paddingRight: 12, paddingBottom: 20, minHeight: "100vh" }}>
+    <div style={{ paddingTop: `calc(${safeTop} + 8px)`, paddingLeft: 12, paddingRight: 12, paddingBottom: compact ? "calc(190px + env(safe-area-inset-bottom, 0px))" : 20, minHeight: "100vh" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
-        <h2 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>{game.emoji} {game.name}</h2>
+        <h2 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>{game.emoji}</h2>
         <div style={{ display: "flex", gap: 6 }}>
           <button onClick={handleUndo} disabled={!history.length} style={{ ...ctrlBtn, background: C.surface, color: history.length ? C.text : C.textDim, border: `1px solid ${C.border}`, opacity: history.length ? 1 : 0.4 }}>↩ Undo</button>
+          <button onClick={() => updateSetting("counterView", compact ? "large" : "compact")} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, padding: "8px 12px" }}>{compact ? "Large" : "Compact"}</button>
           <button onClick={() => setShowMenu(!showMenu)} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: 18, padding: "8px 14px" }}>⋮</button>
         </div>
       </div>
       {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onReset={handleReset} onExit={onExit} />}
       {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {compact && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+          {players.map((p) => (
+            <button key={p.id} onClick={() => setSelId(p.id)} style={{ ...pill, display: "flex", alignItems: "center", gap: 8, minWidth: 0, padding: "10px 12px", borderRadius: 10, textAlign: "left", color: C.text, background: p.id === sel?.id ? C.blue + "33" : C.card, border: `1px solid ${p.id === sel?.id ? C.blue : C.border}` }}>
+              <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
+              <span style={{ fontSize: 22, fontWeight: 900, color: C.blue }}>{p.score}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {compact && sel && (
+        <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 20, background: C.surface, borderTop: `1px solid ${C.border}`, padding: "10px 12px calc(10px + env(safe-area-inset-bottom, 0px))" }}>
+          <div style={{ maxWidth: 456, margin: "0 auto" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 8 }}>
+              <span style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sel.name} <span style={{ color: C.blue }}>{sel.score}</span></span>
+              <button aria-label="Move up" onClick={() => { setSelId(sel.id); moveMid(selIdx, -1); }} style={{ ...pill, background: C.card, color: C.textDim, padding: "6px 12px", opacity: selIdx === 0 ? 0.3 : 1 }}>▲</button>
+              <button aria-label="Move down" onClick={() => { setSelId(sel.id); moveMid(selIdx, 1); }} style={{ ...pill, background: C.card, color: C.textDim, padding: "6px 12px", opacity: selIdx === players.length - 1 ? 0.3 : 1 }}>▼</button>
+              <button aria-label="Remove player" onClick={() => removeMid(sel.id)} style={{ ...pill, background: C.card, color: C.red, padding: "6px 12px" }}>✕</button>
+            </div>
+            <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+              {[-10, -5, -1, 1, 5, 10].map((val) => (
+                <button key={val} onClick={() => change(sel.id, val)} style={{ ...pill, flex: 1, padding: "12px 0", fontSize: 15, fontWeight: 700, textAlign: "center", borderRadius: 8, background: val > 0 ? C.green + "18" : C.red + "18", color: val > 0 ? C.green : C.red, border: `1px solid ${val > 0 ? C.green + "33" : C.red + "33"}`, touchAction: "manipulation" }}>{val > 0 ? "+" : ""}{val}</button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input value={getV(sel.id)} inputMode="numeric" pattern="-?[0-9]*" placeholder="± points"
+                onChange={(e) => { if (/^-?\d*$/.test(e.target.value)) setV(sel.id, e.target.value); }} onKeyDown={(e) => e.key === "Enter" && applyAdd(sel.id)}
+                style={{ flex: 1, minWidth: 0, padding: "10px 14px", borderRadius: 10, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 18, fontFamily: "inherit", outline: "none", textAlign: "center", fontWeight: 700 }} />
+              <button onClick={() => applyAdd(sel.id)} style={{ ...pill, padding: "10px 22px", fontSize: 16, fontWeight: 800, background: C.blue, color: "#fff", borderRadius: 10 }}>Add</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {!compact && <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {players.map((p, idx) => (
           <div key={p.id} style={{ background: C.card, borderRadius: 14, padding: "16px 18px", border: `1px solid ${C.border}` }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
@@ -646,7 +698,7 @@ function CounterGameScreen({ game, initialPlayers, settings, updateSetting, rece
             </div>
           </div>
         ))}
-      </div>
+      </div>}
       <div style={{ marginTop: 20, padding: "12px 14px", background: C.surface, borderRadius: 12 }}>
         <div onClick={() => setShowLog(!showLog)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", marginBottom: showLog ? 8 : 0 }}>
           <span style={{ fontSize: 11, color: C.textDim, textTransform: "uppercase", letterSpacing: 1 }}>Log ({turns.length})</span>
@@ -1282,6 +1334,291 @@ function QwixxGameScreen({ game, initialPlayers, recentNames, addToRecent, onExi
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════
+// DARTS — x01 (301/501/...) and Around the World (20 → 1)
+// ═══════════════════════════════════════════
+const DT_IMPOSSIBLE = [179, 178, 176, 175, 173, 172, 169, 166, 163]; // totals you can't throw with 3 darts
+const DT_DOUBLES = [20, 16, 18, 12, 10, 8, 14, 6, 4, 2, 19, 17, 15, 13, 11, 9, 7, 5, 3, 1, 25]; // preferred finishing doubles first
+const dtConfig = (s) => ({ mode: s.dartsMode, start: parseInt(s.dartsStart), doubleOut: s.dartsDoubleOut, bull: s.dartsBull });
+const dtValue = (d) => d.n * d.m;
+const dtLabel = (d) => d.n === 0 ? "Miss" : d.n === 25 ? (d.m === 2 ? "Bull" : "25") : (d.m === 3 ? "T" : d.m === 2 ? "D" : "") + d.n;
+// Around the World: `left` = targets still to hit. With the bull finish on, the bull is the extra last target.
+const dtFresh = (cfg) => ({ left: cfg.mode === "world" ? (cfg.bull ? 21 : 20) : cfg.start, darts: 0, scored: 0, lastTurn: null });
+const dtTarget = (cfg, left) => { const t = cfg.bull ? left - 1 : left; return t === 0 ? "Bull" : t; };
+const dtWorldStep = (cfg, left, m) => {
+  if (m === 0) return left;
+  if (cfg.bull && left > 1) return Math.max(1, left - m); // the bull itself can't be skipped
+  return Math.max(0, left - m);
+};
+const DT_SETUPS = [1, 3].flatMap((m) => Array.from({ length: 20 }, (_, i) => ({ n: 20 - i, m })));
+// Shortest way to finish `left` with the darts still in hand, or null
+function dtCheckout(left, darts, doubleOut) {
+  const last = [...(doubleOut ? [] : DT_SETUPS), ...DT_DOUBLES.map((n) => ({ n, m: 2 }))];
+  const solve = (rest, k) => {
+    if (k === 1) { const d = last.find((x) => dtValue(x) === rest); return d ? [d] : null; }
+    // two darts: pick the nicest double first; three darts: start with the highest triple
+    if (k === 2) {
+      for (const d of last) { const s = DT_SETUPS.find((x) => dtValue(x) === rest - dtValue(d)); if (s) return [s, d]; }
+      return null;
+    }
+    for (const s of [...DT_SETUPS.slice(20), ...DT_SETUPS.slice(0, 20)]) {
+      const tail = rest > dtValue(s) ? solve(rest - dtValue(s), 2) : null;
+      if (tail) return [s, ...tail];
+    }
+    return null;
+  };
+  for (let k = 1; k <= darts; k++) { const r = solve(left, k); if (r) return r; }
+  return null;
+}
+
+function DartsGameScreen({ game, initialPlayers, settings, updateSetting, recentNames, addToRecent, onExit, onFinish, savedState }) {
+  const [cfg] = useState(() => savedState?.cfg || dtConfig(settings)); // rules are fixed once the game starts
+  const init = savedState || { players: initialPlayers.map((p) => ({ id: p.id, name: p.name, ...dtFresh(cfg) })), active: 0, turn: [], history: [], note: null };
+  const [st, setSt] = useState({ players: init.players, active: init.active, turn: init.turn, note: init.note });
+  const [history, setHistory] = useState(init.history || []);
+  const [mult, setMult] = useState(1);
+  const [total, setTotal] = useState("");
+  const [showMenu, setShowMenu] = useState(false);
+  const [showAddPlayer, setShowAddPlayer] = useState(false);
+  const { players, active, turn, note } = st;
+  const world = cfg.mode === "world";
+  const p = players[active];
+  const winner = players.find((pl) => pl.left === 0);
+
+  useAutoSave("activeGame", { gameId: "darts", cfg, ...st, history });
+
+  const commit = (next) => { setHistory((h) => [...h.slice(-60), st]); setSt(next); setMult(1); setTotal(""); };
+  const handleUndo = () => { if (!history.length) return; setSt(history[history.length - 1]); setHistory(history.slice(0, -1)); setMult(1); setTotal(""); };
+  const withPlayer = (patch) => players.map((pl, i) => i === active ? { ...pl, ...patch } : pl);
+  const nextIdx = (active + 1) % players.length;
+  const endTurn = (patch, newNote = null) => commit({ players: withPlayer(patch), active: nextIdx, turn: [], note: newNote });
+  const isBust = (left, lastDart) => left < 0 || (cfg.doubleOut && (left === 1 || (left === 0 && lastDart && lastDart.m !== 2)));
+
+  const throwDart = (d) => {
+    if (winner) return;
+    const t = [...turn, d];
+    const labels = t.map(dtLabel).join(" ");
+    if (world) {
+      const patch = { left: dtWorldStep(cfg, p.left, d.m), darts: p.darts + 1, lastTurn: labels };
+      if (patch.left === 0) return commit({ players: withPlayer(patch), active, turn: t, note: null });
+      return t.length === 3 ? endTurn(patch) : commit({ players: withPlayer(patch), active, turn: t, note: null });
+    }
+    const left = p.left - dtValue(d);
+    if (isBust(left, d)) {
+      const before = turn.reduce((s, x) => s + dtValue(x), 0);
+      return endTurn({ left: p.left + before, scored: p.scored - before, darts: p.darts + 3 - turn.length, lastTurn: "Bust" }, `${p.name} is bust — back to ${p.left + before}`);
+    }
+    const patch = { left, darts: p.darts + 1, scored: p.scored + dtValue(d), lastTurn: String(t.reduce((s, x) => s + dtValue(x), 0)) };
+    if (left !== 0 && t.length === 3) return endTurn(patch);
+    commit({ players: withPlayer(patch), active, turn: t, note: null });
+  };
+  const totalNum = parseInt(total);
+  const totalOk = totalNum >= 0 && totalNum <= 180 && !DT_IMPOSSIBLE.includes(totalNum);
+  const enterTotal = () => {
+    if (!totalOk || winner) return;
+    const left = p.left - totalNum;
+    if (isBust(left)) return endTurn({ darts: p.darts + 3, lastTurn: "Bust" }, `${p.name} is bust — back to ${p.left}`);
+    const patch = { left, darts: p.darts + 3, scored: p.scored + totalNum, lastTurn: String(totalNum) };
+    if (left === 0) return commit({ players: withPlayer(patch), active, turn: [], note: null });
+    endTurn(patch);
+  };
+  const handleReset = () => { commit({ players: players.map((pl) => ({ ...pl, ...dtFresh(cfg) })), active: 0, turn: [], note: null }); setShowMenu(false); };
+  const addMid = (name) => { const t = name.trim(); if (!t || players.find((pl) => pl.name === t)) return; addToRecent(t); commit({ ...st, players: [...players, { id: uid(), name: t, ...dtFresh(cfg) }] }); };
+  const avg = (pl) => pl.darts ? ((pl.scored / pl.darts) * 3).toFixed(1) : "–";
+  const undoBtn = <button onClick={handleUndo} disabled={!history.length} style={{ ...ctrlBtn, background: C.surface, color: history.length ? C.text : C.textDim, border: `1px solid ${C.border}`, opacity: history.length ? 1 : 0.4 }}>↩ Undo</button>;
+
+  if (winner) {
+    const sorted = [...players].sort((a, b) => a.left - b.left);
+    return (
+      <div style={{ paddingTop: `calc(${safeTop} + 20px)`, paddingLeft: 20, paddingRight: 20, paddingBottom: 40, minHeight: "100vh" }}>
+        <h2 style={{ fontSize: 24, fontWeight: 900, marginBottom: 4, color: game.color }}>{game.emoji} {winner.name} wins!</h2>
+        <p style={{ color: C.textDim, fontSize: 13, marginBottom: 24 }}>{world ? "Around the World" : cfg.start} · finished in {winner.darts} darts</p>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 32 }}>
+          {sorted.map((pl, i) => (
+            <div key={pl.id} style={{ display: "flex", alignItems: "center", gap: 12, background: i === 0 ? game.color + "22" : C.card, border: `1px solid ${i === 0 ? game.color + "55" : C.border}`, borderRadius: 12, padding: "14px 16px" }}>
+              <span style={{ fontSize: 20, fontWeight: 900, color: i === 0 ? game.color : C.textDim, width: 30 }}>#{i + 1}</span>
+              <span style={{ flex: 1, fontSize: 16, fontWeight: 700 }}>{pl.name}</span>
+              <span style={{ fontSize: 12, color: C.textDim }}>{world ? `${pl.darts} darts` : `avg ${avg(pl)}`}</span>
+              <span style={{ fontSize: 20, fontWeight: 900, color: game.color }}>{pl.left === 0 ? "🏆" : `${pl.left} left`}</span>
+            </div>
+          ))}
+        </div>
+        <button onClick={() => onFinish("darts", players.map((pl) => ({ name: pl.name, score: pl.left, won: pl.left === 0 })))} style={{ ...ctrlBtn, width: "100%", padding: "14px 0", background: C.accent, color: C.bg, fontWeight: 800 }}>Save result & Home</button>
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+          <button onClick={handleUndo} style={{ ...ctrlBtn, flex: 1, background: C.surface, color: C.text, border: `1px solid ${C.border}` }}>↩ Undo last throw</button>
+          <button onClick={onExit} style={{ ...ctrlBtn, flex: 1, background: C.surface, color: C.textDim, border: `1px solid ${C.border}` }}>Discard & Home</button>
+        </div>
+      </div>
+    );
+  }
+
+  const byTotal = !world && settings.dartsInput === "total" && turn.length === 0;
+  const checkout = !world && p.left <= 170 ? dtCheckout(p.left, 3 - turn.length, cfg.doubleOut) : null;
+  const target = world ? dtTarget(cfg, p.left) : null;
+  const bigBtn = { ...pill, borderRadius: 10, textAlign: "center", padding: "14px 0", fontSize: 17, fontWeight: 800, touchAction: "manipulation" };
+
+  return (
+    <div style={{ paddingTop: `calc(${safeTop} + 8px)`, paddingLeft: 12, paddingRight: 12, paddingBottom: 24, minHeight: "100vh" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+        <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>{game.emoji} {world ? "Around the World" : cfg.start}</h2>
+        <div style={{ display: "flex", gap: 6 }}>
+          {undoBtn}
+          <button onClick={() => setShowMenu(!showMenu)} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: 18, padding: "8px 14px" }}>⋮</button>
+        </div>
+      </div>
+      {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onReset={handleReset} onExit={onExit} />}
+      {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
+
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${players.length > 1 ? 2 : 1}, minmax(0, 1fr))`, gap: 6, marginBottom: 10 }}>
+        {players.map((pl, i) => (
+          <div key={pl.id} style={{ display: "flex", alignItems: "center", gap: 8, background: i === active ? game.color + "22" : C.card, border: `1px solid ${i === active ? game.color : C.border}`, borderRadius: 10, padding: "8px 10px" }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pl.name}</div>
+              <div style={{ fontSize: 11, color: C.textDim, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{world ? (pl.lastTurn || "–") : `last ${pl.lastTurn ?? "–"} · avg ${avg(pl)}`}</div>
+            </div>
+            <span style={{ fontSize: 24, fontWeight: 900, color: i === active ? game.color : C.text }}>{world ? dtTarget(cfg, pl.left) : pl.left}</span>
+          </div>
+        ))}
+      </div>
+
+      {note && <div style={{ padding: "8px 12px", borderRadius: 8, marginBottom: 10, fontSize: 13, fontWeight: 700, background: C.red + "22", color: C.red }}>{note}</div>}
+
+      <div style={{ background: C.surface, borderRadius: 12, padding: "12px 14px", marginBottom: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div>
+            <div style={{ fontSize: 12, color: C.textDim }}>{world ? `${p.name} aims for` : `${p.name} needs`}</div>
+            <div style={{ fontSize: 40, lineHeight: 1.1, fontWeight: 900, color: game.color }}>{world ? target : p.left}</div>
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            {[0, 1, 2].map((i) => <div key={i} style={{ width: 50, height: 40, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, fontWeight: 800, background: C.card, color: turn[i] ? C.text : C.textDim, border: `1px solid ${i === turn.length ? game.color : C.border}` }}>{turn[i] ? dtLabel(turn[i]) : "·"}</div>)}
+          </div>
+        </div>
+        {checkout && <div style={{ fontSize: 13, color: C.green, fontWeight: 700, marginTop: 6 }}>Checkout: {checkout.map(dtLabel).join(" → ")}</div>}
+      </div>
+
+      {world ? (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          {(target === "Bull" ? [[1, "Hit bull", "25 or bullseye"]] : [[1, `Single ${target}`, "1 step"], [2, `Double ${target}`, "2 steps"], [3, `Triple ${target}`, "3 steps"]]).map(([m, label, sub]) => (
+            <button key={m} onClick={() => throwDart({ n: target === "Bull" ? 25 : target, m })} style={{ ...bigBtn, padding: "20px 0", background: game.color + "22", color: game.color, border: `1px solid ${game.color}66` }}>{label}<div style={{ fontSize: 11, fontWeight: 600, color: C.textDim }}>{sub}</div></button>
+          ))}
+          <button onClick={() => throwDart({ n: 0, m: 0 })} style={{ ...bigBtn, padding: "20px 0", background: C.card, color: C.textDim, border: `1px solid ${C.border}` }}>Miss</button>
+        </div>
+      ) : (<>
+        <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+          {[["dart", "Per dart"], ["total", "Turn total"]].map(([val, text]) => {
+            const on = byTotal === (val === "total");
+            return <button key={val} disabled={turn.length > 0} onClick={() => updateSetting("dartsInput", val)} style={{ ...pill, flex: 1, textAlign: "center", background: on ? C.accent + "33" : C.card, color: on ? C.accent : C.textDim, border: `1px solid ${on ? C.accent + "66" : C.border}`, opacity: turn.length && !on ? 0.4 : 1 }}>{text}</button>;
+          })}
+        </div>
+        {byTotal ? (<>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input value={total} inputMode="numeric" pattern="[0-9]*" placeholder="Total of 3 darts" onChange={(e) => /^\d{0,3}$/.test(e.target.value) && setTotal(e.target.value)} onKeyDown={(e) => e.key === "Enter" && enterTotal()}
+              style={{ flex: 1, minWidth: 0, padding: "14px", borderRadius: 10, border: `1px solid ${C.border}`, background: C.surface, color: C.text, fontSize: 20, fontFamily: "inherit", outline: "none", textAlign: "center", fontWeight: 700 }} />
+            <button onClick={enterTotal} disabled={!totalOk} style={{ ...bigBtn, padding: "14px 24px", background: C.accent, color: C.bg, opacity: totalOk ? 1 : 0.4 }}>OK</button>
+          </div>
+          {total !== "" && !totalOk && <div style={{ fontSize: 12, color: C.red, marginTop: 6 }}>You can't throw {total} with 3 darts</div>}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginTop: 8 }}>
+            {[0, 26, 41, 45, 60, 85, 100, 140].map((v) => <button key={v} onClick={() => setTotal(String(v))} style={{ ...bigBtn, background: C.card, color: C.text, border: `1px solid ${C.border}` }}>{v}</button>)}
+          </div>
+        </>) : (<>
+          <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+            {[[2, "Double"], [3, "Triple"]].map(([m, text]) => <button key={m} onClick={() => setMult(mult === m ? 1 : m)} style={{ ...bigBtn, flex: 1, background: mult === m ? C.accent : C.card, color: mult === m ? C.bg : C.accent, border: `1px solid ${C.accent}66` }}>{text}</button>)}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6 }}>
+            {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => <button key={n} onClick={() => throwDart({ n, m: mult })} style={{ ...bigBtn, background: mult > 1 ? C.accent + "22" : C.card, color: C.text, border: `1px solid ${C.border}` }}>{dtLabel({ n, m: mult })}</button>)}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginTop: 6 }}>
+            <button onClick={() => throwDart({ n: 0, m: 0 })} style={{ ...bigBtn, background: C.card, color: C.textDim, border: `1px solid ${C.border}` }}>Miss</button>
+            <button onClick={() => throwDart({ n: 25, m: 1 })} style={{ ...bigBtn, background: C.green + "22", color: C.green, border: `1px solid ${C.green}44` }}>25</button>
+            <button onClick={() => throwDart({ n: 25, m: 2 })} style={{ ...bigBtn, background: C.red + "22", color: C.red, border: `1px solid ${C.red}44` }}>Bull 50</button>
+          </div>
+        </>)}
+      </>)}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════
+// DRINK MODE — every turn: a random card with a task, or a random player who drinks
+// ═══════════════════════════════════════════
+const DR_RULES = {
+  A: ["Cheers!", "Everyone takes a sip"],
+  2: ["Hand out 2", "{p} hands out 2 sips"],
+  3: ["For you", "{p} takes a sip"],
+  4: ["Left", "The player to the left of {p} takes a sip"],
+  5: ["Right", "The player to the right of {p} takes a sip"],
+  6: ["Category", "{p} picks a category. First one stuck takes a sip"],
+  7: ["Rhyme", "{p} says a word, everyone rhymes in turn. First one stuck takes a sip"],
+  8: ["Buddy", "{p} picks a buddy who drinks along until {p}'s next turn"],
+  9: ["Never have I ever", "{p} names something. Whoever has done it takes a sip"],
+  10: ["Water break", "Everyone drinks some water"],
+  J: ["New rule", "{p} makes up a rule. Break it and you take a sip"],
+  Q: ["Questions", "{p} asks someone a question, who answers with a question, and so on. First mistake takes a sip"],
+  K: ["Duel", "{p} picks an opponent for rock paper scissors. The loser takes a sip"],
+};
+const DR_SUITS = ["♠", "♥", "♦", "♣"];
+const drDeck = () => {
+  const d = DR_SUITS.flatMap((s) => Object.keys(DR_RULES).map((r) => ({ r, s })));
+  for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
+  return d;
+};
+
+function DrinkGameScreen({ game, initialPlayers, settings, updateSetting, recentNames, addToRecent, onExit, savedState }) {
+  const init = savedState || { players: initialPlayers.map((p) => ({ id: p.id, name: p.name })), turn: -1, draw: null, deck: drDeck() };
+  const [players, setPlayers] = useState(init.players);
+  const [st, setSt] = useState({ turn: init.turn, draw: init.draw, deck: init.deck });
+  const [showMenu, setShowMenu] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showAddPlayer, setShowAddPlayer] = useState(false);
+  useAutoSave("activeGame", { gameId: "drink", players, ...st });
+
+  const next = () => {
+    const turn = st.turn + 1;
+    const who = players[turn % players.length].name;
+    const useCard = settings.drinkDraw === "cards" || (settings.drinkDraw !== "players" && Math.random() < 0.5);
+    if (!useCard) {
+      const victim = players[Math.floor(Math.random() * players.length)].name;
+      return setSt({ ...st, turn, draw: { type: "player", who, victim, sips: 1 + Math.floor(Math.random() * 3) } });
+    }
+    const deck = st.deck.length ? st.deck : drDeck();
+    setSt({ turn, deck: deck.slice(1), draw: { type: "card", who, card: deck[0] } });
+  };
+  const addMid = (name) => { const t = name.trim(); if (!t || players.find((p) => p.name === t)) return; addToRecent(t); setPlayers([...players, { id: uid(), name: t }]); };
+  const { draw } = st;
+  const upNext = players[(st.turn + 1) % players.length].name;
+  const red = draw?.card && (draw.card.s === "♥" || draw.card.s === "♦");
+
+  return (
+    <div style={{ paddingTop: `calc(${safeTop} + 8px)`, paddingLeft: 16, paddingRight: 16, paddingBottom: 24, minHeight: "100vh" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+        <h2 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>{game.emoji} {game.name}</h2>
+        <button onClick={() => setShowMenu(!showMenu)} style={{ ...ctrlBtn, background: C.surface, color: C.text, border: `1px solid ${C.border}`, fontSize: 18, padding: "8px 14px" }}>⋮</button>
+      </div>
+      {showMenu && <GameMenu onAddPlayer={() => { setShowAddPlayer(true); setShowMenu(false); }} onSettings={() => { setShowSettings(true); setShowMenu(false); }} onExit={onExit} />}
+      {showSettings && <InGameSettings gameId="drink" settings={settings} updateSetting={updateSetting} onClose={() => setShowSettings(false)} />}
+      {showAddPlayer && <AddPlayerPopup players={players} recentNames={recentNames} onAdd={addMid} onClose={() => setShowAddPlayer(false)} />}
+
+      <div style={{ minHeight: 360, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", background: C.card, borderRadius: 18, border: `1px solid ${game.color}44`, padding: 20, marginBottom: 16 }}>
+        {!draw && <><div style={{ fontSize: 64 }}>🍻</div><div style={{ fontSize: 16, color: C.textDim, marginTop: 12 }}>Tap the button for the first turn</div></>}
+        {draw && <div style={{ fontSize: 13, color: C.textDim, marginBottom: 14 }}>Turn {st.turn + 1} · {draw.who}</div>}
+        {draw?.type === "card" && (<>
+          <div style={{ width: 120, height: 168, borderRadius: 12, background: "#f6f6f2", color: red ? "#c93a3a" : "#1a1d27", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontWeight: 900, marginBottom: 16 }}>
+            <span style={{ fontSize: 52, lineHeight: 1 }}>{draw.card.r}</span><span style={{ fontSize: 48, lineHeight: 1.1 }}>{draw.card.s + "\uFE0E"}</span>
+          </div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: game.color }}>{DR_RULES[draw.card.r][0]}</div>
+          <div style={{ fontSize: 16, marginTop: 6, lineHeight: 1.4 }}>{DR_RULES[draw.card.r][1].split("{p}").join(draw.who)}</div>
+        </>)}
+        {draw?.type === "player" && (<>
+          <div style={{ fontSize: 56 }}>🍺</div>
+          <div style={{ fontSize: 38, fontWeight: 900, color: game.color, marginTop: 8, overflowWrap: "anywhere" }}>{draw.victim}</div>
+          <div style={{ fontSize: 18, marginTop: 6 }}>drinks {draw.sips} sip{draw.sips > 1 ? "s" : ""}</div>
+        </>)}
+      </div>
+      <button onClick={next} style={{ ...pill, width: "100%", padding: "20px 0", fontSize: 18, fontWeight: 800, borderRadius: 14, background: `linear-gradient(135deg, ${C.accent}, ${C.accentDim})`, color: C.bg, touchAction: "manipulation" }}>{upNext}'s turn →</button>
     </div>
   );
 }
